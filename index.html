@@ -249,6 +249,7 @@
     <label for="fCuisine">Küche / Region</label>
     <select id="fCuisine"></select>
     <div class="cuisine-hint" id="fCuisineHint"></div>
+    <label style="display:flex;gap:8px;align-items:center;margin-top:10px;color:var(--text)"><input type="checkbox" id="fBake" style="width:auto"> 🧁 Im Ordner „Backen“ zeigen</label>
     <label>Nährwerte pro Portion (optional)</label>
     <div class="nutri-edit">
       <div><label for="fKcal">kcal</label><input id="fKcal" inputmode="decimal"></div>
@@ -386,7 +387,7 @@
       <button id="importBtn">⬆︎ Importieren</button>
     </div>
     <p class="muted" id="storageInfo" style="font-size:13px"></p>
-    <p class="muted" style="font-size:13px">App-Version: 29.11.2026 · Foto 2</p>
+    <p class="muted" style="font-size:13px">App-Version: 29.11.2026 · Backen</p>
   </section>
 </main>
 
@@ -586,7 +587,7 @@ Rechne US-/britische Einheiten in metrische um (1 lb = 450 g, 1 oz = 28 g, 1 cup
 Wenn nur eine Zutatenliste ohne Zubereitung zu sehen ist, lass steps leer.
 Trenne Menge, Einheit und Zutat sauber. Brüche wie ½ schreibst du als 1/2. Bereiche als '2-3'.
 Fehlt die Portionsangabe, setze servings auf 0. Ist ein Text unleserlich, vermerke das kurz in notes.
-Gib 1–3 passende Kategorien als tags an (z. B. Hauptgericht, Kuchen, vegetarisch).
+Gib 1–3 passende Kategorien als tags an (z. B. Hauptgericht, Kuchen, vegetarisch). Ist es etwas Gebackenes (Kuchen, Brot, Gebäck, Pizza …), nimm "Backen" mit auf.
 Ordne das Gericht in cuisine genau einer Küche zu – nach Herkunft des Gerichts (Name, typische Zutaten, Zubereitung). Passt keine, nimm "Sonstige".`;
 
 async function getClient(apiKey) {
@@ -728,7 +729,12 @@ function migrateCuisines() {
 // ================================================================
 //  Liste
 // ================================================================
-const folderTitle = (f) => f === "__all" ? "Alle Rezepte" : f === "__fav" ? "Favoriten" : f;
+const folderTitle = (f) => f === "__all" ? "Alle Rezepte" : f === "__fav" ? "Favoriten" : f === "__bake" ? "Backen" : f;
+// Backen: eigene Auswahl im Rezept, sonst automatisch anhand von Titel und Kategorien
+const BAKE_RE = /(^|[^a-zäöüß])(back|gebacken|brot|pide|keks|zopf|tarte|pizza|quiche)|gebäck|kuchen|torte|brötchen|semmel|muffin|cupcake|plätzchen|cookie|brownie|cheesecake|waffel|strudel|biskuit|baiser|croissant|scone|stollen|börek|lahmacun|brioche/i;
+const NOT_BAKE_RE = /pfannkuchen|eierkuchen|reibekuchen|kartoffelkuchen|fischfrikadell|dampfnudel|germknödel/i;
+const isBaking = (r) => r.baking != null ? !!r.baking
+  : (r.tags || []).some((t) => /^backen$/i.test(t)) || (!NOT_BAKE_RE.test(r.title || "") && BAKE_RE.test([r.title, ...(r.tags || [])].join(" ")));
 function renderFolders() {
   const counts = {};
   recipes.forEach((r) => (counts[r.cuisine || "Sonstige"] = (counts[r.cuisine || "Sonstige"] || 0) + 1));
@@ -737,6 +743,7 @@ function renderFolders() {
     `<div class="card folder ${cls}" data-f="${esc(key)}"><div class="fi">${icon}</div><div class="fn">${esc(name)}</div><div class="fc">${n} ${n === 1 ? "Rezept" : "Rezepte"}</div></div>`;
   $("folders").innerHTML =
     tile("__fav", "❤️", "Favoriten", favs, "special") + tile("__all", "📚", "Alle Rezepte", recipes.length, "special") +
+    tile("__bake", "🧁", "Backen", recipes.filter(isBaking).length, "special") +
     CUISINES.filter((c) => counts[c.name]).map((c) => tile(c.name, c.icon, c.name, counts[c.name])).join("");
   $("folders").querySelectorAll(".folder").forEach((el) => (el.onclick = () => { folder = el.dataset.f; $("search").value = ""; renderList(); }));
 }
@@ -754,7 +761,7 @@ function renderList() {
   $("search").placeholder = folder ? `In „${folderTitle(folder)}“ suchen …` : "Rezept oder Zutat suchen …";
   if (showFolders) { renderFolders(); return; }
   const items = recipes
-    .filter((r) => !folder || folder === "__all" || (folder === "__fav" ? r.fav : (r.cuisine || "Sonstige") === folder))
+    .filter((r) => !folder || folder === "__all" || (folder === "__fav" ? r.fav : folder === "__bake" ? isBaking(r) : (r.cuisine || "Sonstige") === folder))
     .filter((r) => !q || r.title.toLowerCase().includes(q) || (r.tags || []).some((t) => t.toLowerCase().includes(q))
       || (r.cuisine || "").toLowerCase().includes(q)
       || r.ingredients.some((i) => (i.name || "").toLowerCase().includes(q)))
@@ -935,6 +942,7 @@ function openEdit(r, banner) {
   $("fCuisine").value = r?.cuisine || guessCuisine(r || {});
   $("fCuisine").dataset.auto = auto ? "1" : "";
   $("fCuisineHint").textContent = auto ? "Automatisch erkannt – bei Bedarf ändern." : "";
+  $("fBake").checked = isBaking(r || {});
   const nu = r?.nutrition || {};
   $("fKcal").value = nu.kcal ?? ""; $("fProt").value = nu.protein ?? ""; $("fFat").value = nu.fat ?? ""; $("fCarb").value = nu.carbs ?? "";
   $("fNutriEst").checked = !!nu.estimated;
@@ -984,6 +992,7 @@ function saveEdit(id) {
     tags: $("fTags").value.split(",").map((t) => t.trim()).filter(Boolean),
     cuisine: $("fCuisine").value, cuisineAuto: !!$("fCuisine").dataset.auto,
     nutrition: readNutritionForm(),
+    baking: $("fBake").checked,
     ingredients,
     steps: $("fSteps").value.split(/\n\s*\n|\n(?=\s*\d+[.)]\s)/).map((s) => s.replace(/^\s*\d+[.)]\s*/, "").trim()).filter(Boolean),
     notes: $("fNotes").value.trim(), photo: editPhoto, source: editSource, updated: Date.now()
@@ -1326,7 +1335,7 @@ const CLAUDE_CHAT_PROMPT = `Lies das Rezept auf den angehängten Bildern (oder i
 Titel: <Name des Rezepts>
 Portionen: <Zahl> <Einheit, z. B. Portionen, Stück oder Kuchen>
 Zeit: <z. B. 45 Min., leer lassen wenn nicht angegeben>
-Kategorien: <1–3 Kategorien, z. B. Hauptgericht, vegetarisch>
+Kategorien: <1–3 Kategorien, z. B. Hauptgericht, vegetarisch – bei Kuchen, Brot, Gebäck usw. immer auch „Backen“>
 Küche: <genau eine aus: ${CUISINES.map((c) => c.name).join(", ")}>
 Zutaten:
 ## <Zwischenüberschrift, nur falls vorhanden, z. B. Für den Teig>
