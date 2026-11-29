@@ -386,7 +386,7 @@
       <button id="importBtn">⬆︎ Importieren</button>
     </div>
     <p class="muted" id="storageInfo" style="font-size:13px"></p>
-    <p class="muted" style="font-size:13px">App-Version: 26.11.2026 · Sync 2</p>
+    <p class="muted" style="font-size:13px">App-Version: 29.11.2026 · Foto 2</p>
   </section>
 </main>
 
@@ -1060,7 +1060,7 @@ const UNIT_NORM = { gramm: "g", kilogramm: "kg", milligramm: "mg", milliliter: "
   lbs: "lb", pound: "lb", pounds: "lb", ounce: "oz", ounces: "oz", clove: "Zehe", cloves: "Zehen", pinch: "Prise", pinches: "Prisen", cup: "Cup", cups: "Cups", can: "Dose", cans: "Dosen" };
 
 // Aufzählungszeichen entfernen – auch solche, die die Texterkennung als "e", "©", "»" o. Ä. liest
-const stripBullet = (l) => l.replace(/^(?:[-–•*·▪◦●□☐✓]|[eo°©®»«*]{1,2}[*.]?(?=\s))\s*/, "").trim();
+const stripBullet = (l) => l.replace(/^[A-Za-z]\s+(?=\d)/, "").replace(/^(?:[-–•*·▪◦●□☐✓]|[eo°©®»«*]{1,2}[*.]?(?=\s))\s*/, "").trim();
 const TRAIL_RE = new RegExp("^(.*?\\S)\\s+((?:\\d+[.,]\\d+|\\d+\\s*[½⅓⅔¼¾⅛]|\\d+\\/\\d+|\\d+|[½⅓⅔¼¾⅛])(?:\\s*(?:-|–)\\s*(?:\\d+[.,]\\d+|\\d+))?)\\s*(" + UNIT_WORDS + ")\\.?$", "i");
 function parseIngredientLine(line) {
   let s = stripBullet(line);
@@ -1086,7 +1086,7 @@ function parseRecipeText(raw, fromOcr = false) {
   const H_STEP = /^(zubereitung|anleitung|so geht'?s|und so geht'?s|so wird'?s gemacht|arbeitsschritte|schritte|instructions|method)\b/i;
   const H_NOTE = /^(notizen?|tipps?|hinweise?)\b/i;
   const SERV = /(?:für|ergibt|reicht für|portionen\s*:)\s*(?:ca\.\s*)?(\d+(?:[.,]\d+)?)\s*(personen|portionen|stück|stk\.?|pers\.?|kuchen|gläser|muffins|brote?)?/i;
-  const SERV2 = /(\d+(?:[.,]\d+)?)\s*(personen|portionen|stück)\b/i;
+  const SERV2 = /(\d+(?:[.,]\d+)?)\s*(personen|portionen|portion\/en|stück)\b/i;
   const TIME = /(\d+\s*(?:-|–)?\s*\d*\s*(?:std\.?|stunden?|h)\b\.?(?:\s*\d+\s*min(?:uten|\.)?)?|\d+\s*(?:-|–)?\s*\d*\s*min(?:uten|\.)?)/i;
   const takeServ = (l) => {
     const m = l.match(SERV) || l.match(SERV2);
@@ -1120,8 +1120,9 @@ function parseRecipeText(raw, fromOcr = false) {
     }
     if ((m = line.match(/^(kategorien?|tags?)\s*:\s*(.*)/i))) { r.tags = m[2].split(/[,;]/).map((t) => t.trim()).filter(Boolean); continue; }
 
-    // Abschnitts-Überschriften
+    // Abschnitts-Überschriften (bei Texterkennung Störzeichen davor ignorieren: "r Zutaten")
     const short = line.length < 45;
+    if (fromOcr) { const hl = line.replace(/^(?:[^\s\d]{1,2}\s+){1,3}/, ""); if (hl !== line && (H_ING.test(hl) || H_STEP.test(hl))) line = hl; }
     if (short && H_END.test(line)) { pushStep(); section = /^n[äa]hrwert/i.test(line) ? "nutri" : "skip"; continue; }
     if (short && H_ING.test(line)) { pushStep(); section = "ing"; sawIngHeader = true; group = ""; takeServ(line); blank = false; continue; }
     if (short && H_STEP.test(line) && !/zeit/i.test(line)) { pushStep(); section = "steps"; blank = true; continue; }
@@ -1135,14 +1136,15 @@ function parseRecipeText(raw, fromOcr = false) {
     if (section === "head") {
       if (takeServ(line) && line.length < 40) continue;
       if (!r.time && (m = line.match(TIME)) && line.length < 50) { r.time = m[1]; continue; }
-      if (!r.title && line.length > 2 && !AMOUNT_RE.test(line)) { r.title = line.replace(/:$/, ""); continue; }
+      if (!r.title && line.length > 2 && !AMOUNT_RE.test(line) && (!fromOcr || (line.match(/\p{L}{4,}/gu) || []).length >= 2)) { r.title = line.replace(/:$/, ""); continue; }
+      if (fromOcr && !r.title && !sawIngHeader) continue;   // Störzeilen vor dem Titel
       if (hasIngHeader && !sawIngHeader) continue;                                     // Einleitung/Werbung vor "Zutaten" überspringen
       if (sawIngHeader || AMOUNT_RE.test(line) || /^[-–•*·]/.test(line)) section = "ing"; // Zutaten ohne Überschrift
       else { section = "steps"; }
     }
 
     if (section === "ing") {
-      const g = line.match(/^(?:#+\s*(.+)|(f[üu]r (?:den|die|das) .{2,30}?):?)$/i) || (line.endsWith(":") && line.length < 40 && !AMOUNT_RE.test(line) ? [null, line.slice(0, -1)] : null);
+      const g = line.match(/^(?:#+\s*(.+)|((?:[A-ZÄÖÜ][a-zäöüß]+ )?f[üu]r (?:den|die|das) [^\d]{2,30}?):?)$/i) || (line.endsWith(":") && line.length < 40 && !AMOUNT_RE.test(line) ? [null, line.slice(0, -1)] : null);
       if (g) { group = (g[1] || g[2]).replace(/:$/, "").trim(); r.ingredients.push({ group, amount: "", unit: "", name: "" }); continue; }
       // "für 4 Portionen" direkt unter der Zutaten-Überschrift
       if (line.length < 40 && /^(für|ergibt|reicht für)\s/i.test(line) && SERV.test(line)) { takeServ(line); continue; }
@@ -1173,6 +1175,7 @@ function parseRecipeText(raw, fromOcr = false) {
       const num = line.match(/^(?:schritt\s*)?(\d{1,2})[.):]\s*(.*)/i);
       if (num && !/^\d+\s*(g|ml|min|grad|°)/i.test(line)) { pushStep(); step = num[2]; }
       else if (step == null || blank) { pushStep(); step = line; }
+      else if (fromOcr && (/[.!)]$/.test(step) && /^[A-ZÄÖÜ(]/.test(line) || line.length < 30 && /^[A-ZÄÖÜ][a-zäöüß]+( [a-zäöüß]+)?$/.test(line))) { pushStep(); step = line; }
       else step = step.endsWith("-") && /^[a-zäöü]/.test(line) ? step.slice(0, -1) + line : step + " " + line;
       blank = false; continue;
     }
@@ -1185,15 +1188,23 @@ function parseRecipeText(raw, fromOcr = false) {
     const n = parseNutrition(t.replace(/fett\s+([\d.,]+)\s*g/i, "$1 g Fett").replace(/kohlenhydrate\s+([\d.,]+)\s*g/i, "$1 g Kohlenhydrate").replace(/eiwei(ß|ss)\s+([\d.,]+)\s*g/i, "$2 g Eiweiß"));
     if (n) r.nutrition = { ...n, estimated: false };
   }
+  if (fromOcr) r.ingredients = r.ingredients.filter((i) => !i.name || (i.name.match(/\p{L}/gu) || []).length >= 3 || i.group && !i.name);
+  if (fromOcr) r.ingredients = r.ingredients.filter((i) => i.name || (i.group && !i.amount && !i.unit));
   // Texterkennung liest "100g" oft als "1009": Menge ohne Einheit, mind. 2-stellig, endet auf 9 → g
   if (fromOcr) for (const i of r.ingredients) {
     if (!i.unit && /^\d{2,4}9$/.test(i.amount) && i.name && !EGG_RE.test(i.name)) { i.amount = i.amount.slice(0, -1); i.unit = "g"; }
   }
   r.notes = r.notes.trim();
+  if (fromOcr && r.title) {
+    // Störzeichen vorne abschneiden ("EEE en a DAMPFNUDELN …")
+    const toks = r.title.split(/\s+/); while (toks.length > 1 && !/^\p{L}{4,}/u.test(toks[0])) toks.shift();
+    r.title = toks.join(" ").replace(/[.:]$/, "");
+  }
   if (!r.title) r.title = "Neues Rezept";
   return r;
 }
 window.__test.parseRecipeText = parseRecipeText;
+setTimeout(() => Object.assign(window.__test, { prepareForOcr, ocrImages, loadScript, TESSERACT_URL, textFromOcr, fixOcrText }), 0);
 
 // ================================================================
 //  Texterkennung (OCR) auf dem Gerät – Tesseract.js, wird bei Bedarf geladen
@@ -1207,17 +1218,83 @@ function loadScript(src) {
   });
 }
 // Graustufen, dunkle Screenshots (Dark Mode) invertieren, kleine Bilder vergrößern
+// Vorbereitung: Graustufen, Dark Mode invertieren, ungleichmäßige Belichtung (Fotos von Papier) ausgleichen, schwarz/weiß
 function prepareForOcr(img) {
-  const scale = Math.min(2, Math.max(1, 1600 / img.naturalWidth), 3000 / Math.max(img.naturalWidth, img.naturalHeight) * 2);
-  const c = document.createElement("canvas");
-  c.width = Math.round(img.naturalWidth * Math.min(scale, 2)); c.height = Math.round(img.naturalHeight * Math.min(scale, 2));
-  const ctx = c.getContext("2d"); ctx.drawImage(img, 0, 0, c.width, c.height);
-  const d = ctx.getImageData(0, 0, c.width, c.height), px = d.data;
-  let sum = 0;
-  for (let i = 0; i < px.length; i += 4) { const y = 0.299 * px[i] + 0.587 * px[i + 1] + 0.114 * px[i + 2]; px[i] = px[i + 1] = px[i + 2] = y; sum += y; }
-  if (sum / (px.length / 4) < 110) for (let i = 0; i < px.length; i += 4) px[i] = px[i + 1] = px[i + 2] = 255 - px[i];
-  ctx.putImageData(d, 0, 0);
-  return c;
+  const W0 = img.naturalWidth, H0 = img.naturalHeight;
+  const gray = (W, H) => {
+    const c = document.createElement("canvas"); c.width = W; c.height = H;
+    const ctx = c.getContext("2d"); ctx.drawImage(img, 0, 0, W, H);
+    const d = ctx.getImageData(0, 0, W, H), px = d.data, g = new Float32Array(W * H);
+    let sum = 0;
+    for (let i = 0; i < W * H; i++) { g[i] = 0.299 * px[i * 4] + 0.587 * px[i * 4 + 1] + 0.114 * px[i * 4 + 2]; sum += g[i]; }
+    if (sum / (W * H) < 110) for (let i = 0; i < W * H; i++) g[i] = 255 - g[i];   // Dark Mode
+    return { c, ctx, d, px, g, W, H };
+  };
+  const tiles = (o, bs) => {
+    const bw = Math.ceil(o.W / bs), bh = Math.ceil(o.H / bs), bg = new Float32Array(bw * bh);
+    for (let by = 0; by < bh; by++) for (let bx = 0; bx < bw; bx++) {
+      const vals = [];
+      for (let y = by * bs; y < Math.min(o.H, (by + 1) * bs); y += 3) for (let x = bx * bs; x < Math.min(o.W, (bx + 1) * bs); x += 3) vals.push(o.g[y * o.W + x]);
+      vals.sort((a, b) => a - b); bg[by * bw + bx] = vals[Math.floor(vals.length * 0.9)] || 255;
+    }
+    return { bg, bw };
+  };
+  const put = (o, f) => { for (let i = 0; i < o.W * o.H; i++) { const v = f(i); o.px[i * 4] = o.px[i * 4 + 1] = o.px[i * 4 + 2] = v; o.px[i * 4 + 3] = 255; } o.ctx.putImageData(o.d, 0, 0); return o.c; };
+  // 1) Kleine Vorschau: Screenshot (gleichmäßiger Hintergrund) oder Foto von Papier?
+  const ps = Math.min(1, 400 / Math.max(W0, H0)), pv = gray(Math.max(1, Math.round(W0 * ps)), Math.max(1, Math.round(H0 * ps)));
+  const t0 = tiles(pv, 12), mean = t0.bg.reduce((a, b) => a + b, 0) / t0.bg.length;
+  const sd = Math.sqrt(t0.bg.reduce((a, b) => a + (b - mean) ** 2, 0) / t0.bg.length);
+  if (sd < 12 && mean > 200) {
+    // Screenshot: nur Graustufen
+    const sc = Math.min(2, Math.max(1, 1600 / W0), 3000 / Math.max(W0, H0) * 2);
+    const o = gray(Math.round(W0 * sc), Math.round(H0 * sc));
+    return put(o, (i) => o.g[i]);
+  }
+  // 2) Foto: größer rechnen, Helligkeit je Kachel ausgleichen, schwarz/weiß
+  const sc = Math.min(2.5, Math.max(1, 2000 / W0), 4000 / Math.max(W0, H0));
+  const o = gray(Math.round(W0 * sc), Math.round(H0 * sc));
+  o.c.dataset.photo = "1";
+  const bs = Math.max(24, Math.round(o.W / 50)), t = tiles(o, bs);
+  return put(o, (i) => { const y = Math.floor(i / o.W), x = i % o.W; const b = Math.max(40, t.bg[Math.floor(y / bs) * t.bw + Math.floor(x / bs)]); return o.g[i] / b * 255 < 200 ? 0 : 255; });
+}
+// Zweispaltige Seiten (Zutaten links, Zubereitung rechts): Wörter nach Spalte trennen statt Zeile für Zeile quer zu lesen
+function textFromOcr(data, W, photo) {
+  const lines = [];
+  for (const bl of data.blocks || []) for (const pa of bl.paragraphs || []) for (const li of pa.lines || []) {
+    const ws = (li.words || []).filter((w) => w.confidence >= (photo ? 35 : 0) && /[\p{L}\d]/u.test(w.text))
+      .map((w) => ({ t: w.text, x0: w.bbox.x0, x1: w.bbox.x1, y: w.bbox.y0 }));
+    if (ws.length) lines.push(ws);
+  }
+  if (!lines.length) return data.text || "";
+  const hist = new Array(Math.ceil(W / 10)).fill(0);
+  for (const ws of lines) for (let i = 1; i < ws.length; i++) {
+    const g0 = ws[i - 1].x1, g1 = ws[i].x0;
+    if (g1 - g0 > W * 0.025) for (let x = g0; x < g1; x += 10) hist[Math.floor(x / 10)]++;
+  }
+  let peak = 0, at = 0;
+  for (let i = Math.floor(hist.length * 0.15); i < Math.floor(hist.length * 0.6); i++) if (hist[i] > peak) { peak = hist[i]; at = i * 10; }
+  const join = (ws) => ws.map((w) => w.t).join(" ");
+  // Nur trennen, wenn viele Zeilen an derselben Stelle eine Lücke haben
+  if (peak < Math.max(6, lines.length * 0.2)) return lines.map(join).join("\n");
+  const L = [], R = [], head = [];
+  // Zeilen oberhalb der ersten zweispaltigen Zeile (Titel, Portionen …) bleiben vorne
+  lines.sort((a, b) => a[0].y - b[0].y);
+  const hdr = lines.find((ws) => /z[uü][lI1t][aäe][tr]en|zubere[il1]tung/i.test(join(ws)));
+  const yStart = hdr ? hdr[0].y : 0;
+  for (const ws of lines) {
+    if (ws[0].y < yStart - 5) { head.push(join(ws)); continue; }
+    const l = ws.filter((w) => w.x1 <= at + 5), r = ws.filter((w) => w.x1 > at + 5);
+    if (l.length) L.push(join(l)); if (r.length) R.push(join(r));
+  }
+  return (head.length ? head.join("\n") + "\n\n" : "") + L.join("\n") + "\n\n" + R.join("\n");
+}
+// Typische Lesefehler der Texterkennung korrigieren
+function fixOcrText(t) {
+  return t
+    .replace(/\b(Telg|Tetg)\b/g, "Teig").replace(/\bZ[uü][lI1t][aäe][tr]en\b/gi, "Zutaten").replace(/\bZubere[lI1]tung\b/gi, "Zubereitung")
+    .replace(/^(\s*\d+(?:[.,]\d+)?)\s+[59q]\s+(?=[A-ZÄÖÜ])/gm, "$1 g ")                // "270 5 Mehl" → "270 g Mehl"
+    .replace(/^(\s*\d+(?:[.,]\d+)?)\s+[9q]\.?\s+(?=[a-zäöü])/gm, "$1 g ")
+    .replace(/\bSt[uü]c[kxs]s?\b/g, "Stück").replace(/\b(\d+)\s*(?:5|9)TL\b/g, "$1 TL");
 }
 async function ocrImages(imgs) {
   if (!window.Tesseract) {
@@ -1232,7 +1309,11 @@ async function ocrImages(imgs) {
   });
   try {
     const texts = [];
-    for (const img of imgs) texts.push((await worker.recognize(prepareForOcr(img))).data.text);
+    for (const img of imgs) {
+      const c = prepareForOcr(img);
+      const res = await worker.recognize(c, {}, { blocks: true, text: true });
+      texts.push(fixOcrText(textFromOcr(res.data, c.width, !!c.dataset.photo)));
+    }
     return texts.join("\n\n");
   } finally { await worker.terminate(); }
 }
