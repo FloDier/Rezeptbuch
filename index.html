@@ -1186,7 +1186,8 @@ function parseRecipeText(raw, fromOcr = false) {
         if (hasAmt && !ing.name && prevI && prevI.name && !prevI.amount) { prevI.amount = ing.amount; prevI.unit = ing.unit; blank = false; continue; }
         // OCR-Zeilenumbruch: Fortsetzung ohne Menge, kleingeschrieben → an vorige Zutat hängen
         const prev = r.ingredients[r.ingredients.length - 1];
-        if (!hasAmt && prev && prev.name && /^[a-zäöü(]/.test(ing.name) && !blank) prev.name += " " + ing.name;
+        // … aber nicht bei Aufzählungen ("- etwas Ingwer"), die sind eigene Zeilen
+        if (!hasAmt && prev && prev.name && /^[a-zäöü(]/.test(ing.name) && !blank && !/^\s*[-–•*·]/.test(line)) prev.name += " " + ing.name;
         else r.ingredients.push({ ...ing, group });
         blank = false; continue;
       }
